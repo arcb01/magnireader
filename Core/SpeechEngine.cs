@@ -629,6 +629,7 @@ public class SpeechEngine : IDisposable
             ? settings.GpuVoiceEnglish : GpuVoiceSpeaker.DefaultEnglishVoice;
         _gpuVoiceSpanish = GpuVoiceSpeaker.HasVoice(settings.GpuVoiceSpanish)
             ? settings.GpuVoiceSpanish : GpuVoiceSpeaker.DefaultSpanishVoice;
+        _gpu.IdleUnloadAfter = TimeSpan.FromMinutes(Math.Max(0, settings.GpuIdleUnloadMinutes));
         if (_gpuEnabled)
             _ = _gpu.EnsureStartedAsync(_gpuEngine);
         else

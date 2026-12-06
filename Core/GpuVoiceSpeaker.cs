@@ -379,6 +379,46 @@ public sealed class GpuVoiceSpeaker : IDisposable
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(60) };
     private CancellationTokenSource? _previewCts;
 
+    // ─── Idle unload ────────────────────────────────────────────
+    // The model holds several GB of VRAM. After IdleUnloadAfter without speaking, the
+    // server is stopped; the next reading starts it again (EnsureStartedAsync) and the
+    // backup voice reads while it loads.
+    private System.Threading.Timer? _idleTimer;
+    private int _speaking;                       // SpeakAsync calls in flight
+    private long _lastUseTicks = Environment.TickCount64;
+
+    /// <summary>Unload the model after this long without speaking. Zero or less: never.</summary>
+    public TimeSpan IdleUnloadAfter { get; set; } = TimeSpan.FromMinutes(10);
+
+    private void MarkUsed() => Interlocked.Exchange(ref _lastUseTicks, Environment.TickCount64);
+
+    private void EnsureIdleTimer()
+    {
+        if (_idleTimer != null) return;
+        lock (_serverLock)
+            _idleTimer ??= new System.Threading.Timer(_ => CheckIdle(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void CheckIdle()
+    {
+        try
+        {
+            var limit = IdleUnloadAfter;
+            if (limit <= TimeSpan.Zero) return;
+            lock (_serverLock)
+            {
+                // Only a loaded, idle server; never one that is still starting.
+                if (_ready == null || _server is not { HasExited: false }) return;
+                if (Volatile.Read(ref _speaking) > 0) return;
+                long idleMs = Environment.TickCount64 - Interlocked.Read(ref _lastUseTicks);
+                if (idleMs < limit.TotalMilliseconds) return;
+                Log($"[GPU] Unloading {_serverEngine?.Id} after {idleMs / 60000} min without reading (frees its VRAM)");
+                StopCore();
+            }
+        }
+        catch (Exception ex) { Log("[GPU] Idle check failed: " + ex.Message); }
+    }
+
     /// <summary>Volume 0..2, applied live (same scale as Kokoro).</summary>
     public float Volume { get; set; } = 1f;
 
@@ -499,6 +539,8 @@ public sealed class GpuVoiceSpeaker : IDisposable
                         root.TryGetProperty("gpu", out var g) ? g.GetString() ?? "" : "",
                         root.TryGetProperty("vramUsedMb", out var v) ? v.GetInt32() : 0,
                         root.TryGetProperty("load_ms", out var lm) ? lm.GetInt32() : 0);
+                    MarkUsed(); // the idle time counts from when the model is loaded
+                    EnsureIdleTimer();
                     Log($"[GPU] {engine.Id} ready on port {_ready.Port} after {sw.ElapsedMilliseconds}ms ({_ready.Gpu})");
                     return true;
                 }
@@ -568,7 +610,7 @@ public sealed class GpuVoiceSpeaker : IDisposable
     /// Speaks <paramref name="text"/> with the running GPU engine. Same contract as
     /// <see cref="KokoroSpeaker.SpeakAsync"/>.
     /// </summary>
-    public Task<bool> SpeakAsync(string text, string lang, string voiceId, float speed,
+    public async Task<bool> SpeakAsync(string text, string lang, string voiceId, float speed,
         Action<int, int>? onWord, Action<double>? onAudioStarted, CancellationToken token,
         KokoroPlaybackControl? control = null)
     {
@@ -576,9 +618,19 @@ public sealed class GpuVoiceSpeaker : IDisposable
             throw new InvalidOperationException("GPU voice server is not running.");
         speed = Math.Clamp(speed, 0.5f, 2.0f);
         var chunks = KokoroSpeaker.SplitIntoChunks(text);
-        return KokoroSpeaker.PlayChunksAsync("GPU", text, chunks, () => Volume,
-            (start, length, ct) => SynthesizeChunkAsync(text, start, length, lang, voiceId, speed, ct),
-            onWord, onAudioStarted, token, control);
+        Interlocked.Increment(ref _speaking);
+        MarkUsed();
+        try
+        {
+            return await KokoroSpeaker.PlayChunksAsync("GPU", text, chunks, () => Volume,
+                (start, length, ct) => SynthesizeChunkAsync(text, start, length, lang, voiceId, speed, ct),
+                onWord, onAudioStarted, token, control);
+        }
+        finally
+        {
+            MarkUsed();
+            Interlocked.Decrement(ref _speaking);
+        }
     }
 
     private async Task<(float[] samples, List<(int pos, int len, double sec)> words)> SynthesizeChunkAsync(
@@ -661,6 +713,7 @@ public sealed class GpuVoiceSpeaker : IDisposable
     public void Dispose()
     {
         _previewCts?.Cancel();
+        _idleTimer?.Dispose();
         lock (_serverLock) StopCore();
         _http.Dispose();
     }

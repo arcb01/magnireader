@@ -272,6 +272,21 @@ class State:
     gpu_name = ""
 
 
+def release_cached_vram() -> None:
+    """
+    Hands the GPU memory PyTorch kept from the last sentence back to Windows. PyTorch
+    keeps freed blocks reserved for reuse, so without this the process holds on to its
+    peak usage (model + the largest sentence so far) for as long as it runs. Getting the
+    memory back for the next sentence costs a few milliseconds. CUDA graph pools
+    (Qwen3) are not touched.
+    """
+    try:
+        import torch
+        torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def gpu_info() -> dict:
     import torch
     free, total = torch.cuda.mem_get_info()
@@ -359,6 +374,7 @@ class Handler(BaseHTTPRequestHandler):
                         times = State.aligner.starts(audio, text)
                     except Exception:
                         log("Word alignment failed: " + traceback.format_exc())
+                release_cached_vram()
             align_ms = (time.perf_counter() - t0) * 1000 - gen_ms
             data = np.ascontiguousarray(audio, dtype="<f4").tobytes()
             self.send_response(200)
@@ -422,6 +438,7 @@ def main():
                 a, sr = engine.synth("Hola." if lang == "es" else "Hello.", lang, v, 1.0)
                 if State.aligner is not None:
                     State.aligner.starts(to_out_sr(a, sr), "Hola." if lang == "es" else "Hello.")
+        release_cached_vram()
         load_ms = (time.perf_counter() - t0) * 1000
     except Exception as ex:
         log(traceback.format_exc())

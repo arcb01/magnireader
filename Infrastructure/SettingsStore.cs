@@ -155,6 +155,13 @@ public class AppSettings
     /// <summary>Reference clip the GPU model clones for Spanish text (Castilian by default).</summary>
     public string GpuVoiceSpanish { get; set; } = "es_castilian_m2";
 
+    /// <summary>
+    /// Minutes without reading before the GPU voice is unloaded to free its VRAM (it
+    /// reloads on the next reading, with Kokoro or a Windows voice reading meanwhile).
+    /// 0 keeps it loaded.
+    /// </summary>
+    public int GpuIdleUnloadMinutes { get; set; } = 10;
+
     // ─── Shortcuts ───────────────────────────────────────────────
     // Text form: modifiers in the order Ctrl, Alt, Shift, Win, then one key (A–Z, 0–9, F1–F12).
     // Parsed by Input/Hotkey.cs. On keyboards with AltGr, "Alt" means the left Alt key
