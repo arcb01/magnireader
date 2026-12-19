@@ -19,14 +19,20 @@ public partial class OverlayWindow : Window
     private Color _highlightColor = Colors.Gold;
     private bool _isShowing;
     private string _fullText = string.Empty;
-    private double _screenW, _screenH;
+    private double _screenW, _screenH; // canvas size, overlay DIPs
 
-    // DPI conversion (physical pixels → WPF DIPs)
-    private double _dpiScaleX = 1.0;
-    private double _dpiScaleY = 1.0;
+    // Where the overlay window really is (physical pixels) and the DPI scale WPF is
+    // drawing it with. Both are read back from Windows every time the overlay is placed,
+    // never cached across readings: displays, scaling and the monitor Windows puts this
+    // window on all change while the app runs (sleep/wake, docking, RDP...).
+    private Int32Rect _originPx;
+    private double _scaleX = 1.0, _scaleY = 1.0; // device pixels per DIP
 
-    // Current text element rect (in overlay DIPs)
+    // Current text element rect (in overlay DIPs), and as given (physical pixels),
+    // so it can be laid out again if the displays change mid-reading.
     private Rect _holeRect;
+    private Rect _holeSourcePx = Rect.Empty;
+    private bool _relayoutQueued;
 
     // Current word box rect (in overlay DIPs), Rect.Empty when hidden
     private Rect _wordRect = Rect.Empty;
@@ -34,17 +40,68 @@ public partial class OverlayWindow : Window
 
     /// <summary>
     /// Raised when the highlighted box is placed or moves to another element.
-    /// Gives the box in screen DIPs (for the playback controls that sit on top of it).
+    /// Gives the box in physical screen pixels (for the playback controls that sit on top of it).
     /// </summary>
     public event Action<Rect>? HighlightBoxChanged;
 
-    /// <summary>The highlighted box in screen DIPs.</summary>
-    public Rect HighlightBoxOnScreen => new(_holeRect.X + Left, _holeRect.Y + Top, _holeRect.Width, _holeRect.Height);
+    /// <summary>The highlighted box in physical screen pixels.</summary>
+    public Rect HighlightBoxOnScreen => new(
+        _originPx.X + _holeRect.X * _scaleX, _originPx.Y + _holeRect.Y * _scaleY,
+        _holeRect.Width * _scaleX, _holeRect.Height * _scaleY);
 
     public OverlayWindow()
     {
         InitializeComponent();
         Loaded += OnLoaded;
+
+        // Displays or scaling changed (monitor woke up, dock, RDP, scale setting) or
+        // Windows moved the overlay to a monitor with another DPI: place it again.
+        DpiChanged += (_, _) => QueueRelayout();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        Closed += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => QueueRelayout();
+
+    private void QueueRelayout()
+    {
+        if (_relayoutQueued) return;
+        _relayoutQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _relayoutQueued = false;
+            if (!_isShowing) return; // placed afresh on the next reading anyway
+            PlaceOverScreen();
+            _holeRect = ScaleAndPosition(_holeSourcePx);
+            LayoutHighlight(_holeRect);
+            HideWordBox(); // reappears on the next word, at the right place
+            HighlightBoxChanged?.Invoke(HighlightBoxOnScreen);
+        });
+    }
+
+    /// <summary>
+    /// Makes the overlay cover the whole virtual screen, in physical pixels read now,
+    /// then reads back where it ended up and the DPI WPF draws it with.
+    /// Returns true if any of that changed since the last call.
+    /// </summary>
+    private bool PlaceOverScreen()
+    {
+        var vs = ScreenPlacement.VirtualScreenPx();
+        var placed = ScreenPlacement.Place(new WindowInteropHelper(this).Handle,
+            vs.X, vs.Y, vs.Width, vs.Height);
+        var dpi = ScreenPlacement.CurrentDpi(this);
+
+        bool changed = !placed.Equals(_originPx) ||
+                       dpi.DpiScaleX != _scaleX || dpi.DpiScaleY != _scaleY;
+
+        _originPx = placed;
+        _scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        _scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        _screenW = placed.Width / _scaleX;
+        _screenH = placed.Height / _scaleY;
+        OverlayCanvas.Width = _screenW;
+        OverlayCanvas.Height = _screenH;
+        return changed;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -69,27 +126,14 @@ public partial class OverlayWindow : Window
         _fullText = fullText;
         _isShowing = true;
 
-        // Cover the entire virtual screen
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = _screenW = SystemParameters.VirtualScreenWidth;
-        Height = _screenH = SystemParameters.VirtualScreenHeight;
-        OverlayCanvas.Width = _screenW;
-        OverlayCanvas.Height = _screenH;
-
         BeginAnimation(OpacityProperty, null);
         Opacity = 1.0;
 
-        // Get DPI scale
-        var presentationSource = PresentationSource.FromVisual(this);
-        if (presentationSource?.CompositionTarget != null)
-        {
-            var m = presentationSource.CompositionTarget.TransformFromDevice;
-            _dpiScaleX = m.M11;
-            _dpiScaleY = m.M22;
-        }
+        // Cover the entire virtual screen, as it is now
+        PlaceOverScreen();
 
-        // Convert physical pixels → WPF DIPs and position
+        // Convert physical pixels → overlay DIPs and position
+        _holeSourcePx = sourceRect;
         _holeRect = ScaleAndPosition(sourceRect);
         LayoutHighlight(_holeRect);
 
@@ -99,6 +143,14 @@ public partial class OverlayWindow : Window
 
         Visibility = Visibility.Visible;
         Activate();
+
+        // Showing the window can still change its DPI (Windows applies a monitor's DPI to
+        // a hidden window lazily): check once more now that it's on screen.
+        if (PlaceOverScreen())
+        {
+            _holeRect = ScaleAndPosition(sourceRect);
+            LayoutHighlight(_holeRect);
+        }
         HighlightBoxChanged?.Invoke(HighlightBoxOnScreen);
     }
 
@@ -113,6 +165,7 @@ public partial class OverlayWindow : Window
 
         Dispatcher.BeginInvoke(() =>
         {
+            _holeSourcePx = sourceRect;
             _holeRect = ScaleAndPosition(sourceRect);
             LayoutHighlight(_holeRect);
 
@@ -236,19 +289,21 @@ public partial class OverlayWindow : Window
     {
         if (sourceRect.IsEmpty) return new Rect(0, 0, 0, 0);
 
+        // Physical pixels relative to the overlay's real top-left corner → DIPs at the
+        // overlay's current DPI.
         var scaled = new Rect(
-            sourceRect.X * _dpiScaleX,
-            sourceRect.Y * _dpiScaleY,
-            sourceRect.Width * _dpiScaleX,
-            sourceRect.Height * _dpiScaleY);
+            (sourceRect.X - _originPx.X) / _scaleX,
+            (sourceRect.Y - _originPx.Y) / _scaleY,
+            sourceRect.Width / _scaleX,
+            sourceRect.Height / _scaleY);
 
         // Clamp each edge to the screen. A rect partly or wholly off this screen (text
         // scrolled away, a word on another monitor) used to give a negative width,
         // which WPF rejects with an exception that closed the app.
-        double left = Math.Clamp(scaled.X - Left - pad, 0, _screenW);
-        double top = Math.Clamp(scaled.Y - Top - pad, 0, _screenH);
-        double right = Math.Clamp(scaled.X - Left + scaled.Width + pad, 0, _screenW);
-        double bottom = Math.Clamp(scaled.Y - Top + scaled.Height + pad, 0, _screenH);
+        double left = Math.Clamp(scaled.X - pad, 0, _screenW);
+        double top = Math.Clamp(scaled.Y - pad, 0, _screenH);
+        double right = Math.Clamp(scaled.Right + pad, 0, _screenW);
+        double bottom = Math.Clamp(scaled.Bottom + pad, 0, _screenH);
 
         return new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
     }

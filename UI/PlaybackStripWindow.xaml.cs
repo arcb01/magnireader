@@ -48,37 +48,47 @@ public partial class PlaybackStripWindow : Window
     }
 
     /// <summary>
-    /// Shows the strip just above <paramref name="box"/> (screen DIPs), aligned with its
-    /// left edge. Goes below the box when there's no room above, and inside its top
-    /// edge when there's no room below either (a box filling the screen).
+    /// Shows the strip just above <paramref name="box"/> (physical screen pixels), aligned
+    /// with its left edge. Goes below the box when there's no room above, and inside its
+    /// top edge when there's no room below either (a box filling the screen).
     /// </summary>
+    /// <remarks>
+    /// Placed in physical pixels with the scale of the monitor the box is on, read now:
+    /// WPF's DIP positions and SystemParameters stay at the scale the app started with,
+    /// which put the strip in the wrong place after displays or scaling changed.
+    /// </remarks>
     public void ShowAt(Rect box)
     {
         // Size before showing, so it doesn't flash at the old place
         Root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var size = Root.DesiredSize; // includes the shadow margin
-        double w = size.Width;
-        double h = size.Height;
+        var size = Root.DesiredSize; // includes the shadow margin (DIPs)
+        double scale = ScreenPlacement.MonitorScaleAt(box.X + Math.Min(box.Width, 40), box.Y);
+        double w = size.Width * scale;
+        double h = size.Height * scale;
 
-        double vLeft = SystemParameters.VirtualScreenLeft;
-        double vTop = SystemParameters.VirtualScreenTop;
-        double vRight = vLeft + SystemParameters.VirtualScreenWidth;
-        double vBottom = vTop + SystemParameters.VirtualScreenHeight;
+        var vs = ScreenPlacement.VirtualScreenPx();
+        double vLeft = vs.X, vTop = vs.Y, vRight = vs.X + vs.Width, vBottom = vs.Y + vs.Height;
 
         // The shadow margin overlaps the box border a little, so the strip sits on it.
-        const double overlap = 4;
+        double overlap = 4 * scale;
         double top = box.Top - h + overlap;
         if (top < vTop)
         {
             top = box.Bottom - overlap;
             if (top + h > vBottom) top = Math.Max(vTop, box.Top + overlap);
         }
-        double left = Math.Clamp(box.Left - Root.Margin.Left, vLeft, Math.Max(vLeft, vRight - w));
+        double left = Math.Clamp(box.Left - Root.Margin.Left * scale, vLeft, Math.Max(vLeft, vRight - w));
 
-        Left = left;
-        Top = top;
-
-        if (!IsVisible) Show();
+        if (!IsVisible)
+        {
+            // Invisible until placed, so it doesn't flash at its old place
+            Opacity = 0;
+            Show();
+        }
+        // Size comes from SizeToContent; only move it. If this lands it on a monitor with
+        // another DPI, WPF rescales it and Place() moves it back to this corner.
+        ScreenPlacement.Place(_hwnd, (int)Math.Round(left), (int)Math.Round(top), 0, 0, resize: false);
+        Opacity = 1;
         BringToFront();
         // The overlay's activation is processed after this call; raise the strip again
         // once it has settled, so it never ends up under the dim layer.
