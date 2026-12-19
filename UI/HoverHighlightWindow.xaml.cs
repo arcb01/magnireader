@@ -13,8 +13,6 @@ namespace MagniReader.UI;
 /// </summary>
 public partial class HoverHighlightWindow : Window
 {
-    private double _dpiScaleX = 1.0;
-    private double _dpiScaleY = 1.0;
     private Rect _currentRect = Rect.Empty;
 
     public HoverHighlightWindow()
@@ -32,14 +30,6 @@ public partial class HoverHighlightWindow : Window
             NativeInterop.SetWindowLong(hwnd, NativeInterop.GWL_EXSTYLE,
                 style | NativeInterop.WS_EX_TRANSPARENT | NativeInterop.WS_EX_TOOLWINDOW);
         }
-
-        var source = PresentationSource.FromVisual(this);
-        if (source?.CompositionTarget != null)
-        {
-            var m = source.CompositionTarget.TransformFromDevice;
-            _dpiScaleX = m.M11;
-            _dpiScaleY = m.M22;
-        }
     }
 
     /// <summary>
@@ -52,17 +42,18 @@ public partial class HoverHighlightWindow : Window
 
         _currentRect = physicalRect;
 
-        // Convert physical pixels → WPF DIPs
-        const double pad = 4;
-        double x = physicalRect.X * _dpiScaleX - pad;
-        double y = physicalRect.Y * _dpiScaleY - pad;
-        double w = physicalRect.Width * _dpiScaleX + pad * 2;
-        double h = physicalRect.Height * _dpiScaleY + pad * 2;
-
-        Left = x;
-        Top = y;
-        Width = w;
-        Height = h;
+        // Place the window in physical pixels, the space the rect is in. (It used to be
+        // converted to DIPs with a DPI scale read once at startup, which went wrong for
+        // good as soon as the window moved to a monitor with another scale, or the
+        // scaling changed, until the app was restarted.)
+        double scale = ScreenPlacement.MonitorScaleAt(
+            physicalRect.X + physicalRect.Width / 2, physicalRect.Y + physicalRect.Height / 2);
+        int pad = (int)Math.Round(4 * scale);
+        int x = (int)Math.Floor(physicalRect.X) - pad;
+        int y = (int)Math.Floor(physicalRect.Y) - pad;
+        int w = (int)Math.Ceiling(physicalRect.Width) + pad * 2;
+        int h = (int)Math.Ceiling(physicalRect.Height) + pad * 2;
+        ScreenPlacement.Place(new WindowInteropHelper(this).Handle, x, y, w, h);
 
         // Fade in
         if (Visibility != Visibility.Visible)
