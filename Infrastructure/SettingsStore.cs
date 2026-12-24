@@ -160,7 +160,7 @@ public class AppSettings
     /// reloads on the next reading, with Kokoro or a Windows voice reading meanwhile).
     /// 0 keeps it loaded.
     /// </summary>
-    public int GpuIdleUnloadMinutes { get; set; } = 10;
+    public int GpuIdleUnloadMinutes { get; set; } = 60;
 
     // ─── Shortcuts ───────────────────────────────────────────────
     // Text form: modifiers in the order Ctrl, Alt, Shift, Win, then one key (A–Z, 0–9, F1–F12).
