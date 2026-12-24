@@ -388,7 +388,7 @@ public sealed class GpuVoiceSpeaker : IDisposable
     private long _lastUseTicks = Environment.TickCount64;
 
     /// <summary>Unload the model after this long without speaking. Zero or less: never.</summary>
-    public TimeSpan IdleUnloadAfter { get; set; } = TimeSpan.FromMinutes(10);
+    public TimeSpan IdleUnloadAfter { get; set; } = TimeSpan.FromMinutes(60);
 
     private void MarkUsed() => Interlocked.Exchange(ref _lastUseTicks, Environment.TickCount64);
 
