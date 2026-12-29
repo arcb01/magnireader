@@ -1,32 +1,47 @@
 name: Release
 
-# Builds MagniReader, packages it with Velopack and uploads it as a DRAFT GitHub Release.
+# Builds MagniReader, packages it with Velopack and PUBLISHES it as a GitHub Release.
 # Installed copies of the app check published releases and update themselves, so
-# nothing reaches users until a maintainer reviews the draft and clicks "Publish".
+# merging an app change to main is what ships it to users. There is no draft to review.
 #
-# To release: push a tag like v1.2.0 on a commit that is on main
-#   git tag v1.2.0 && git push origin v1.2.0
-# or run this workflow by hand from the Actions tab and type the version.
-# Then open the draft under Releases, check it, and publish it.
+# Merge a pull request that changes the app -> the next version is released:
+#   no label       0.1.5 -> 0.1.6
+#   label "minor"  0.1.5 -> 0.2.0
+#   label "major"  0.1.5 -> 1.0.0
+# For an exact version, run this workflow by hand from the Actions tab and type it.
+# scripts/next-version.ps1 works out the version.
+#
+# Don't trigger this on tags: publishing creates the v* tag, so the same version would
+# be built twice and the second run would fail.
 #
 # Safety:
 #   - The job runs in the "release" environment. In Settings → Environments → release,
-#     add yourself as a required reviewer so every run waits for your approval.
+#     you can add yourself as a required reviewer to approve each release before it runs.
 #   - Only commits already on main can be released.
 #   - Code signing turns on automatically when its secrets exist (see "Signing" below).
 #   - Enterprise deployment (the MSI, policies, signing) is described in docs/enterprise.md.
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    # Changes to only these files don't reach users, so they don't make a release.
+    paths-ignore:
+      - '**.md'
+      - '.github/**'
+      - '.gitignore'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'GpuTts/bench/**'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release, e.g. 1.2.0 (no "v")'
-        required: true
+        description: 'Exact version, e.g. 2.0.0 (empty = next version from the PR labels)'
+        required: false
 
 permissions:
   contents: write
+  pull-requests: read # the minor / major labels
 
 concurrency:
   group: release
@@ -57,11 +72,11 @@ jobs:
 
       - name: Work out the version
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $v = '${{ inputs.version }}' }
-          else { $v = '${{ github.ref_name }}' }
-          $v = $v.Trim().TrimStart('v')
-          if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "'$v' is not a version like 1.2.0" }
+          $v = ./scripts/next-version.ps1 -Version "$env:INPUT_VERSION" -Repo $env:GITHUB_REPOSITORY
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Releasing $v"
 
@@ -160,8 +175,10 @@ jobs:
           $require = $env:SIGNED -eq 'True'
           ./scripts/check-signatures.ps1 -ReleaseDir Releases -Version $env:VERSION -RequireSigned:$require
 
-      # Uploaded as a draft (no --publish): users only get it once you publish it by hand.
-      - name: Upload to GitHub Releases (draft)
+      # vpk uploads to a draft and publishes it only once every file is there, so users
+      # never see a half-uploaded release. A version like 1.0.0-beta is published as a
+      # pre-release, which installed copies don't update to.
+      - name: Publish to GitHub Releases
         run: >
           vpk upload github
           --repoUrl https://github.com/${{ github.repository }}
@@ -170,3 +187,5 @@ jobs:
           --releaseName "MagniReader ${{ env.VERSION }}"
           --tag v${{ env.VERSION }}
           --targetCommitish ${{ github.sha }}
+          --publish
+          ${{ contains(env.VERSION, '-') && '--pre' || '' }}

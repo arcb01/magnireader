@@ -233,14 +233,19 @@ Updates only run in the installed app. When you `dotnet run` from source, the up
 
 ### Releasing
 
-Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml):
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml). Merging a pull request that changes the app publishes a new version, with no draft to review. A label on the pull request, added before merging, sets how big the version step is:
 
-```powershell
-git tag v1.0.0
-git push origin v1.0.0
-```
+| Label | Example |
+|---|---|
+| none | 0.1.5 → 0.1.6 |
+| `minor` | 0.1.5 → 0.2.0 |
+| `major` | 0.1.5 → 1.0.0 |
 
-The workflow publishes a self-contained build, packs `MagniReader-win-Setup.exe`, the per-machine `MagniReader-win.msi`, a portable zip and full + delta update packages, and attaches them to a new GitHub Release. Installed copies pick it up within a few hours. You can also run the workflow by hand from the **Actions** tab.
+For an exact version, such as 2.0.0, open **Actions → Release → Run workflow** and type it. Later versions continue from there. Changes to only docs, scripts, tests or workflows don't release anything.
+
+If a run fails while uploading, delete the draft it left under **Releases** and re-run it.
+
+The workflow publishes a self-contained build, packs `MagniReader-win-Setup.exe`, the per-machine `MagniReader-win.msi`, a portable zip and full + delta update packages, and attaches them to a new GitHub Release. Installed copies pick it up within a few hours.
 
 ### Project structure
 
