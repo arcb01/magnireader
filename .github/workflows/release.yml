@@ -4,10 +4,10 @@ name: Release
 # Installed copies of the app check published releases and update themselves, so
 # nothing reaches users until a maintainer reviews the draft and clicks "Publish".
 #
-# To release: push a tag like v1.2.0 on a commit that is on main
-#   git tag v1.2.0 && git push origin v1.2.0
-# or run this workflow by hand from the Actions tab and type the version.
-# Then open the draft under Releases, check it, and publish it.
+# To release: run this workflow by hand from the Actions tab and type the version.
+# Then open the draft under Releases, check it, and publish it. Publishing creates the
+# v* tag, so don't trigger this workflow on tags: it would build the same version again
+# and fail because that version is already released.
 #
 # Safety:
 #   - The job runs in the "release" environment. In Settings → Environments → release,
@@ -17,8 +17,6 @@ name: Release
 #   - Enterprise deployment (the MSI, policies, signing) is described in docs/enterprise.md.
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
@@ -58,9 +56,7 @@ jobs:
       - name: Work out the version
         shell: pwsh
         run: |
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $v = '${{ inputs.version }}' }
-          else { $v = '${{ github.ref_name }}' }
-          $v = $v.Trim().TrimStart('v')
+          $v = '${{ inputs.version }}'.Trim().TrimStart('v')
           if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "'$v' is not a version like 1.2.0" }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Releasing $v"

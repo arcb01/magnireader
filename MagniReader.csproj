@@ -15,7 +15,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- Program.Main runs Velopack's install/update hooks before WPF starts -->
     <StartupObject>MagniReader.Program</StartupObject>
-    <!-- Overridden by the Release workflow from the git tag (v1.2.3 -> 1.2.3).
+    <!-- Overridden by the Release workflow with the version typed when starting it.
          Local builds stay 0.0.0-dev so they never claim to be a released version. -->
     <Version>0.0.0-dev</Version>
     <Product>MagniReader</Product>
